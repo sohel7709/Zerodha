@@ -6,12 +6,47 @@ import Constants from 'expo-constants';
 export const BASE_URL =
   process.env.EXPO_PUBLIC_API_URL ||
   Constants.expoConfig?.extra?.apiUrl ||
-  'https://zerodha-production-production.up.railway.app';
+  'https://zerodha-api-2c8b.onrender.com';
 
-const get = async (path) => {
-  const res = await fetch(`${BASE_URL}${path}`);
-  if (!res.ok) throw new Error(`GET ${path} failed: ${res.status}`);
-  return res.json();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const RETRY_DELAYS_MS = [1500, 3000, 5000];
+
+const fetchWithTimeout = async (url, options = {}, timeoutMs = 15000) => {
+  if (typeof AbortController === 'undefined') {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+// Retries transient network / 5xx errors so Render free-tier cold starts (~15-30s)
+// recover automatically instead of leaving Watchlist/Holdings blank.
+const get = async (path, { retries = RETRY_DELAYS_MS.length, timeoutMs = 15000 } = {}) => {
+  let lastError;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetchWithTimeout(`${BASE_URL}${path}`, {}, timeoutMs);
+      if (res.ok) return res.json();
+      lastError = new Error(`GET ${path} failed: ${res.status}`);
+      if (!RETRYABLE_STATUS.has(res.status) || attempt === retries) {
+        throw lastError;
+      }
+    } catch (err) {
+      lastError = err?.name === 'AbortError'
+        ? new Error(`GET ${path} timed out`)
+        : err;
+      if (attempt === retries) throw lastError;
+    }
+    await sleep(RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)]);
+  }
+  throw lastError;
 };
 
 // Shared short-TTL cache + in-flight de-dupe for hot, frequently-polled GETs.
@@ -112,7 +147,7 @@ export const api = {
   deleteWatchlist: (id) => del(`/watchlists/${id}`),
 
   // Market
-  searchStocks: (q) => get(`/market/search?q=${encodeURIComponent(q)}`),
+  searchStocks: (q) => get(`/market/search?q=${encodeURIComponent(q)}`, { retries: 0, timeoutMs: 8000 }),
   getAllStocks: () => get('/market/stocks'),
   getLiveMarket: () => cachedGet('/market/live', 2000),
   getIndexes: () => cachedGet('/market/indexes', 2000),

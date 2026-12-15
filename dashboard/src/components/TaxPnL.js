@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useMemo } from "react";
 import axios from "axios";
 
-const API_URL = "https://zerodha-production-production.up.railway.app";
+const API_URL = "https://zerodha-api-2c8b.onrender.com";
 
 /* ─── helpers ──────────────────────────────────────────────────── */
 const fmt = (v, decimals = 2) => {

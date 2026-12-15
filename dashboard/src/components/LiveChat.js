@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { socket } from "../socket";
 import axios from "axios";
 
-const API_URL = "https://zerodha-production-production.up.railway.app";
+const API_URL = "https://zerodha-api-2c8b.onrender.com";
 
 const LiveChat = () => {
   const [messages, setMessages] = useState([]);

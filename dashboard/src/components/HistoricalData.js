@@ -5,7 +5,7 @@ import GeneralContext from "./GeneralContext";
 import jsPDF from "jspdf";
 import "jspdf-autotable";
 
-const API_URL = "https://zerodha-production-production.up.railway.app";
+const API_URL = "https://zerodha-api-2c8b.onrender.com";
 
 const HistoricalData = () => {
   const [searchParams] = useSearchParams();

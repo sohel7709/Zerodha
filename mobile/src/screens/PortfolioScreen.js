@@ -55,6 +55,8 @@ export default function PortfolioScreen({ navigation }) {
   const [optionPositions, setOptPos] = useState([]);  // open F&O positions
   const [closedPositions, setClosedPositions] = useState([]);  // today's squared-off — frozen P&L
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading]       = useState(true);
+  const [loadError, setLoadError]   = useState(null);
   const [indexes, setIndexes]       = useState({});
   const [analyticsOn, setAnalyticsOn] = useState(false);
   const flashAnim = useRef(new Animated.Value(0)).current;
@@ -87,25 +89,44 @@ export default function PortfolioScreen({ navigation }) {
   };
 
   // ── Data fetch ──────────────────────────────────────────────────
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
-      const [h, p, op, dayPnl, closed] = await Promise.all([
+      const [hRes, pRes, opRes, dayPnlRes, closedRes] = await Promise.allSettled([
         api.getHoldings(),
         api.getPositions(),
         api.getOptionPositions(),
-        api.getDayPnl().catch(() => null),
-        api.getClosedPositions().catch(() => []),
+        api.getDayPnl(),
+        api.getClosedPositions(),
       ]);
-      setHoldings(h);
-      setPositions(p.map(withPositionPnl));
-      setOptPos(op || []);
-      if (dayPnl) setTotalDayPnl(dayPnl.totalPnl);
-      setClosedPositions(closed || []);
-    } catch (e) { console.warn(e.message); }
-    finally { setRefreshing(false); }
-  };
+      if (hRes.status === 'fulfilled') {
+        setHoldings(hRes.value || []);
+      }
+      if (pRes.status === 'fulfilled') {
+        setPositions((pRes.value || []).map(withPositionPnl));
+      }
+      if (opRes.status === 'fulfilled') {
+        setOptPos(opRes.value || []);
+      }
+      if (dayPnlRes.status === 'fulfilled' && dayPnlRes.value) {
+        setTotalDayPnl(dayPnlRes.value.totalPnl);
+      }
+      if (closedRes.status === 'fulfilled') {
+        setClosedPositions(closedRes.value || []);
+      }
+      if (hRes.status === 'rejected' && pRes.status === 'rejected') {
+        const msg = hRes.reason?.message || pRes.reason?.message || 'Unable to reach server';
+        console.warn(msg);
+        setLoadError(msg);
+      } else {
+        setLoadError(null);
+      }
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
-  useFocusEffect(useCallback(() => { fetchData(); }, []));
+  useFocusEffect(useCallback(() => { fetchData(); }, [fetchData]));
 
   // ── Square off (long-press on a position) ────────────────────────
   const squareOffEquity = (pos) => {
@@ -155,8 +176,15 @@ export default function PortfolioScreen({ navigation }) {
     // initialData fires once on socket connect — populates all state
     // immediately without waiting for the first API call to complete.
     const onInitialData = (data) => {
-      if (data.holdings)  setHoldings(data.holdings);
-      if (data.positions) setPositions(data.positions.map(withPositionPnl));
+      if (data.holdings) {
+        setHoldings(data.holdings);
+        setLoading(false);
+        setLoadError(null);
+      }
+      if (data.positions) {
+        setPositions(data.positions.map(withPositionPnl));
+        setLoading(false);
+      }
     };
     socket.on('initialData', onInitialData);
 
@@ -251,7 +279,7 @@ export default function PortfolioScreen({ navigation }) {
       socket.off('optionOrderExecuted', onOptionOrderExecuted);
       socket.off('positionsTick', onPositionsTick);
     };
-  }, []);
+  }, [fetchData]);
 
   // ── Holdings P&L summary (3-col kite-pnl style) ─────────────────
   // Memoized on `holdings` specifically — this screen is a permanently-
@@ -664,15 +692,43 @@ export default function PortfolioScreen({ navigation }) {
           ) : null
         }
         ListEmptyComponent={
-          <View style={styles.empty}>
-            <Ionicons name="briefcase-outline" size={44} color={colors.border} />
-            <Text style={styles.emptyTitle}>
-              {isHoldings ? 'No holdings' : 'No positions today'}
-            </Text>
-            <Text style={styles.emptySubtitle}>
-              {isHoldings ? 'Place an order from your watchlist' : 'All positions squared off'}
-            </Text>
-          </View>
+          loading ? (
+            <View style={styles.empty}>
+              <ActivityIndicator size="large" color={colors.primary} style={{ marginBottom: 8 }} />
+              <Text style={styles.emptyTitle}>
+                {isHoldings ? 'Loading holdings…' : 'Loading positions…'}
+              </Text>
+              <Text style={styles.emptySubtitle}>
+                Connecting to server (cold starts can take ~15s)
+              </Text>
+            </View>
+          ) : loadError ? (
+            <View style={styles.empty}>
+              <Ionicons name="cloud-offline-outline" size={44} color={colors.primary} />
+              <Text style={styles.emptyTitle}>
+                {isHoldings ? "Couldn't load holdings" : "Couldn't load positions"}
+              </Text>
+              <Text style={styles.emptySubtitle}>{loadError}</Text>
+              <TouchableOpacity
+                style={styles.retryBtn}
+                onPress={() => { setLoading(true); setLoadError(null); fetchData(); }}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="refresh" size={14} color="#fff" style={{ marginRight: 6 }} />
+                <Text style={styles.retryBtnTxt}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.empty}>
+              <Ionicons name="briefcase-outline" size={44} color={colors.border} />
+              <Text style={styles.emptyTitle}>
+                {isHoldings ? 'No holdings' : 'No positions today'}
+              </Text>
+              <Text style={styles.emptySubtitle}>
+                {isHoldings ? 'Place an order from your watchlist' : 'All positions squared off'}
+              </Text>
+            </View>
+          )
         }
       />
 
@@ -973,9 +1029,15 @@ const styles = StyleSheet.create({
   btnExitTxt: { fontSize: 13, color: '#1E1E1E', fontWeight: '600' },
 
   // Empty state
-  empty: { alignItems: 'center', paddingTop: 80, gap: 8 },
+  empty: { alignItems: 'center', paddingTop: 80, paddingHorizontal: 32, gap: 8 },
   emptyTitle:    { fontSize: 15, fontWeight: '700', color: '#1E1E1E' },
-  emptySubtitle: { fontSize: 13, color: '#738390' },
+  emptySubtitle: { fontSize: 13, color: '#738390', textAlign: 'center' },
+  retryBtn: {
+    flexDirection: 'row', alignItems: 'center', marginTop: 8,
+    paddingHorizontal: 20, paddingVertical: 10,
+    borderRadius: 6, backgroundColor: colors.primary,
+  },
+  retryBtnTxt: { fontSize: 13, fontWeight: '700', color: '#fff' },
 
   // FAB
   fab: {

@@ -8,7 +8,7 @@ const Orders = () => {
 
   const fetchOrders = () => {
     setLoading(true);
-    axios.get("https://zerodha-production-production.up.railway.app/allOrders")
+    axios.get("https://zerodha-api-2c8b.onrender.com/allOrders")
       .then(res => {
         setOrders(res.data);
         setLoading(false);

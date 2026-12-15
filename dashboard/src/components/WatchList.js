@@ -11,7 +11,7 @@ import { socket } from "../socket";
 
 import GeneralContext from "./GeneralContext";
 
-const API_URL = "https://zerodha-production-production.up.railway.app";
+const API_URL = "https://zerodha-api-2c8b.onrender.com";
 
 // Helper to safely load cached data synchronously for 0ms initial paint
 const getInitialWatchlist = () => {
@@ -93,10 +93,12 @@ const WatchList = () => {
 
     socket.on("marketData", onMarketData);
     socket.on("priceTick", onPriceTick);
+    socket.on("connect", loadWatchlist);
 
     return () => {
       socket.off("marketData", onMarketData);
       socket.off("priceTick", onPriceTick);
+      socket.off("connect", loadWatchlist);
     };
   }, []);
 

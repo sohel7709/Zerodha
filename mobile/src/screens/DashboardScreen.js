@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, FlatList,
-  RefreshControl, Alert, TextInput, ScrollView, Modal,
+  RefreshControl, Alert, TextInput, ScrollView, Modal, ActivityIndicator,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -54,6 +54,8 @@ export default function DashboardScreen({ navigation }) {
   const [prices, setPrices] = useState({});
   const [indexes, setIndexes] = useState({});
   const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [actionStock, setActionStock] = useState(null);
   const [searchVisible, setSearchVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -64,21 +66,33 @@ export default function DashboardScreen({ navigation }) {
   const insets = useSafeAreaInsets();
 
   // ─── Data fetching ───────────────────────────────────────────────────────────
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
-      const [wls, market, idxRes] = await Promise.all([
+      const [wlsRes, marketRes, idxRes] = await Promise.allSettled([
         api.getWatchlists(),
         api.getLiveMarket(),
         api.getIndexes(),
       ]);
-      setWatchlists(wls);
-      setPrices(market.prices || {});
-      setIndexes(idxRes.indexes || {});
-    } catch (e) { console.warn(e.message); }
-    finally { setRefreshing(false); }
-  };
+      if (wlsRes.status === 'fulfilled') {
+        setWatchlists(wlsRes.value || []);
+        setLoadError(null);
+      } else {
+        console.warn(wlsRes.reason?.message || 'Failed to load watchlists');
+        setLoadError(wlsRes.reason?.message || 'Unable to reach server');
+      }
+      if (marketRes.status === 'fulfilled') {
+        setPrices(marketRes.value?.prices || {});
+      }
+      if (idxRes.status === 'fulfilled') {
+        setIndexes(idxRes.value?.indexes || {});
+      }
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
-  useFocusEffect(useCallback(() => { fetchData(); }, []));
+  useFocusEffect(useCallback(() => { fetchData(); }, [fetchData]));
 
   useEffect(() => {
     const socket = getSocket();
@@ -91,9 +105,14 @@ export default function DashboardScreen({ navigation }) {
       if (data.prices) setPrices(p => ({ ...p, ...data.prices }));
       if (data.indexes) setIndexes(data.indexes);
     };
+    const onConnect = () => fetchData();
     socket.on('marketData', onMarketData);
-    return () => socket.off('marketData', onMarketData);
-  }, []);
+    socket.on('connect', onConnect);
+    return () => {
+      socket.off('marketData', onMarketData);
+      socket.off('connect', onConnect);
+    };
+  }, [fetchData]);
 
   useEffect(() => {
     if (!searchQuery.trim()) { setSearchResults([]); return; }
@@ -218,19 +237,49 @@ export default function DashboardScreen({ navigation }) {
   }, [prices, handleOpen, handleLongPress]);
 
   // ─── Empty state ──────────────────────────────────────────────────────────────
-  const EmptyState = () => (
-    <View style={styles.emptyWrap}>
-      <View style={styles.emptyIconCircle}>
-        <Ionicons name="eye-outline" size={30} color={colors.primary} />
+  const EmptyState = () => {
+    if (loading && watchlists.length === 0) {
+      return (
+        <View style={styles.emptyWrap}>
+          <ActivityIndicator size="large" color={colors.primary} style={{ marginBottom: 16 }} />
+          <Text style={styles.emptyTitle}>Loading watchlist…</Text>
+          <Text style={styles.emptySubtitle}>Connecting to server (cold starts can take ~15s)</Text>
+        </View>
+      );
+    }
+    if (loadError && watchlists.length === 0) {
+      return (
+        <View style={styles.emptyWrap}>
+          <View style={styles.emptyIconCircle}>
+            <Ionicons name="cloud-offline-outline" size={30} color={colors.primary} />
+          </View>
+          <Text style={styles.emptyTitle}>Couldn't load watchlist</Text>
+          <Text style={styles.emptySubtitle}>{loadError}</Text>
+          <TouchableOpacity
+            style={styles.emptySearchBtn}
+            onPress={() => { setLoading(true); setLoadError(null); fetchData(); }}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="refresh" size={14} color="#fff" style={{ marginRight: 6 }} />
+            <Text style={styles.emptySearchBtnText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+    return (
+      <View style={styles.emptyWrap}>
+        <View style={styles.emptyIconCircle}>
+          <Ionicons name="eye-outline" size={30} color={colors.primary} />
+        </View>
+        <Text style={styles.emptyTitle}>Add instruments to track</Text>
+        <Text style={styles.emptySubtitle}>Search and add stocks, F&O or ETFs</Text>
+        <TouchableOpacity style={styles.emptySearchBtn} onPress={openSearch} activeOpacity={0.85}>
+          <Ionicons name="search" size={14} color="#fff" style={{ marginRight: 6 }} />
+          <Text style={styles.emptySearchBtnText}>Search instruments</Text>
+        </TouchableOpacity>
       </View>
-      <Text style={styles.emptyTitle}>Add instruments to track</Text>
-      <Text style={styles.emptySubtitle}>Search and add stocks, F&O or ETFs</Text>
-      <TouchableOpacity style={styles.emptySearchBtn} onPress={openSearch} activeOpacity={0.85}>
-        <Ionicons name="search" size={14} color="#fff" style={{ marginRight: 6 }} />
-        <Text style={styles.emptySearchBtnText}>Search instruments</Text>
-      </TouchableOpacity>
-    </View>
-  );
+    );
+  };
 
   // ─── Render ───────────────────────────────────────────────────────────────────
   return (

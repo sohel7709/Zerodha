@@ -9,17 +9,19 @@ const Holdings = () => {
   const holdingsRef = useRef([]);
 
   useEffect(() => {
-    axios.get('https://zerodha-production-production.up.railway.app/allHoldings')
-      .then(res => {
-        holdingsRef.current = res.data;
-        setAllHoldings(res.data);
-        setLoading(false);
-      })
-      .catch(err => {
-        console.error('Error fetching holdings:', err);
-        setAllHoldings([]);
-        setLoading(false);
-      });
+    const fetchHoldings = () => {
+      axios.get('https://zerodha-api-2c8b.onrender.com/allHoldings')
+        .then(res => {
+          holdingsRef.current = res.data;
+          setAllHoldings(res.data);
+          setLoading(false);
+        })
+        .catch(err => {
+          console.error('Error fetching holdings:', err);
+          setLoading(false);
+        });
+    };
+    fetchHoldings();
 
     // Live price updates via sub-50ms priceTick events
     const onPriceTick = ({ symbol, ltp, change, changePercent }) => {
@@ -55,16 +57,19 @@ const Holdings = () => {
       if (!holdings || holdings.length === 0) return;
       holdingsRef.current = holdings;
       setAllHoldings(holdings);
+      setLoading(false);
     };
 
     socket.on('priceTick', onPriceTick);
     socket.on('marketData', onMarketData);
     socket.on('initialData', onInitialData);
+    socket.on('connect', fetchHoldings);
 
     return () => {
       socket.off('priceTick', onPriceTick);
       socket.off('marketData', onMarketData);
       socket.off('initialData', onInitialData);
+      socket.off('connect', fetchHoldings);
     };
   }, []);
 
