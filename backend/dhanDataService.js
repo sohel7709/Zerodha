@@ -762,8 +762,8 @@ function getAllEquitySymbols() {
     return Object.keys(securityIdMap);
 }
 
-// Kick off scrip master download at module load (non-blocking)
-loadScripMaster().catch(() => {});
+// Defer heavy scrip master CSV download until after HTTP server + cache boot
+setTimeout(() => loadScripMaster().catch(() => {}), 5000).unref();
 
 module.exports = {
     fetchDhanStockQuotes,

@@ -55,6 +55,11 @@ async function restoreMarketSnapshot() {
         if (snap) {
             if (snap.stockPrices && Object.keys(snap.stockPrices).length > 0) {
                 stockPrices = { ...snap.stockPrices, ...stockPrices };
+                for (const [sym, data] of Object.entries(snap.stockPrices)) {
+                    if (data?.previousClose > 0 && !(referenceClose[sym] > 0)) {
+                        referenceClose[sym] = data.previousClose;
+                    }
+                }
             }
             if (snap.indexData && Object.keys(snap.indexData).length > 0) {
                 indexData = { ...snap.indexData, ...indexData };
@@ -111,18 +116,24 @@ function prevCloseFromDaily(candles) {
     return pc > 0 ? pc : null;
 }
 
-// Seed/refresh reference closes from Dhan daily candles. Throttled so we don't
-// burst the historical API. Failures are non-fatal — a symbol without a
-// reference simply falls back to the live feed's previousClose.
+// Seed/refresh reference closes from Dhan daily candles in small batches so we
+// don't burst the historical API or serialize 56+ sequential requests on boot.
+// Failures are non-fatal — symbols fall back to snapshot/feed previousClose.
 async function seedReferenceCloses(symbols) {
     let n = 0;
-    for (const sym of symbols) {
-        try {
-            const candles = await candleDataService.generateCandles(sym, '1d');
-            const pc = prevCloseFromDaily(candles);
-            if (pc > 0) { referenceClose[sym.toUpperCase()] = pc; n++; }
-        } catch { /* keep going */ }
-        await new Promise(r => setTimeout(r, 120));
+    const BATCH_SIZE = 5;
+    for (let i = 0; i < symbols.length; i += BATCH_SIZE) {
+        const batch = symbols.slice(i, i + BATCH_SIZE);
+        await Promise.all(batch.map(async (sym) => {
+            try {
+                const candles = await candleDataService.generateCandles(sym, '1d');
+                const pc = prevCloseFromDaily(candles);
+                if (pc > 0) { referenceClose[sym.toUpperCase()] = pc; n++; }
+            } catch { /* keep going */ }
+        }));
+        if (i + BATCH_SIZE < symbols.length) {
+            await new Promise(r => setTimeout(r, 150));
+        }
     }
     console.log(`[Market] Reference closes seeded from daily candles: ${n}/${symbols.length}`);
 }

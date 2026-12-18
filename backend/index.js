@@ -61,7 +61,10 @@ app.get('/health', (req, res) => {
 });
 
 if (MONGO_URI) {
-    mongoose.connect(MONGO_URI)
+    mongoose.connect(MONGO_URI, {
+        serverSelectionTimeoutMS: 5000,
+        connectTimeoutMS: 5000,
+    })
         .then(async () => {
             console.log('Connected to MongoDB');
             await tokenService.loadTokenFromDB();
@@ -2429,9 +2432,9 @@ app.post('/admin/prepare-day', async (req, res) => {
 async function trackPortfolioSymbols() {
     try {
         const [holdings, positions, watchlists] = await Promise.all([
-            HoldingsModel.find({}, 'stockSymbol'),
-            PositionsModel.find({}, 'stockSymbol'),
-            WatchlistModel.find({}, 'stocks'),
+            cacheMemory.getHoldings(),
+            cacheMemory.getPositions(),
+            cacheMemory.getWatchlists(),
         ]);
         holdings.forEach(h => marketDataService.trackSymbol(h.stockSymbol));
         positions.forEach(p => marketDataService.trackSymbol(p.stockSymbol));
@@ -2444,20 +2447,20 @@ async function trackPortfolioSymbols() {
 // second during market hours. No 30s hard-refresh cycle, no Groww/Yahoo.
 (async () => {
     await mongoose.connection.asPromise().catch(() => {});
-    // 1. Instantly restore closing market snapshot (stock prices, 9 indices, movers) from DB/disk in <5ms
-    await marketDataService.restoreMarketSnapshot();
-    // 2. Prime RAM cache for Holdings, Positions, Watchlists, and Wallet for sub-millisecond API responses
-    await cacheMemory.primeAll();
+    // 1. Restore closing snapshot + prime RAM cache in parallel for fast cold starts
+    await Promise.all([
+        marketDataService.restoreMarketSnapshot(),
+        cacheMemory.primeAll(),
+    ]);
     await trackPortfolioSymbols();
-    // Anchor Day's-P&L previous-closes to Dhan daily candles (reliable even
-    // when the live quote/LTP mis-resolves a symbol like LTIM).
-    await marketDataService.seedReferenceCloses(marketDataService.getTrackedSymbols());
-    // Establish LTP anchors (reliable) BEFORE the quote snapshot, so a
-    // wrong-instrument quote value can't seed a symbol as a stuck bad anchor.
+    // 2. Establish live LTP anchors + start WebSocket feed immediately without waiting
+    //    for 56 historical daily-candle calls to complete.
     await marketDataService.fastRefresh();
     await broadcastMarketData();
-    await prepareNewTradingDay();
     initDhanLiveFeed();
+    prepareNewTradingDay().catch(e => console.error('[DayPrep] error:', e.message));
+    // 3. Refresh authoritative daily-candle previous closes in the background
+    marketDataService.seedReferenceCloses(marketDataService.getTrackedSymbols()).catch(() => {});
 })();
 
 async function handleShutdown(signal) {
@@ -3521,7 +3524,7 @@ app.post('/admin/test-alert-email', async (req, res) => {
 });
 
 // ============ START SERVER ============
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
     console.log(`Server is running on port ${PORT}`);
     console.log(`Socket.IO is ready`);
 });

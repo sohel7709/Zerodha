@@ -262,8 +262,7 @@ async function fetchLiveMarketData(nseSymbols) {
 
 function getStats() { return { ...stats }; }
 
-// Kick off session on module load
-refreshNSESession();
+// NSE session refreshes lazily inside ensureNSESession() if fallback is needed.
 
 module.exports = {
     fetchLiveMarketData,
