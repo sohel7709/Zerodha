@@ -116,12 +116,12 @@ function prevCloseFromDaily(candles) {
     return pc > 0 ? pc : null;
 }
 
-// Seed/refresh reference closes from Dhan daily candles in small batches so we
-// don't burst the historical API or serialize 56+ sequential requests on boot.
+// Seed/refresh reference closes from Dhan daily candles at a gentle pace so we
+// stay under Dhan's per-second rate limit and never trigger 429s during boot.
 // Failures are non-fatal — symbols fall back to snapshot/feed previousClose.
 async function seedReferenceCloses(symbols) {
     let n = 0;
-    const BATCH_SIZE = 5;
+    const BATCH_SIZE = 2;
     for (let i = 0; i < symbols.length; i += BATCH_SIZE) {
         const batch = symbols.slice(i, i + BATCH_SIZE);
         await Promise.all(batch.map(async (sym) => {
@@ -132,7 +132,7 @@ async function seedReferenceCloses(symbols) {
             } catch { /* keep going */ }
         }));
         if (i + BATCH_SIZE < symbols.length) {
-            await new Promise(r => setTimeout(r, 150));
+            await new Promise(r => setTimeout(r, 350));
         }
     }
     console.log(`[Market] Reference closes seeded from daily candles: ${n}/${symbols.length}`);

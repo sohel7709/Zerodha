@@ -321,8 +321,11 @@ async function fetchDhanLTP(symbols) {
  * equity AND index instruments, daily ranges up to a year, and intraday
  * ranges up to 30 days even at 1-minute granularity.
  */
+let _chartBlockedUntil = 0;
+
 async function fetchDhanChart({ securityId, exchangeSegment, instrument, fromDate, toDate, intervalMinutes }) {
     if (!isConfigured()) return [];
+    if (Date.now() < _chartBlockedUntil) return [];
 
     const isIntraday = !!intervalMinutes;
     const url = `${DHAN_BASE}/v2/charts/${isIntraday ? 'intraday' : 'historical'}`;
@@ -340,6 +343,10 @@ async function fetchDhanChart({ securityId, exchangeSegment, instrument, fromDat
 
         if (!res.ok) {
             const text = await res.text().catch(() => '');
+            if (res.status === 429) {
+                // Back off chart calls briefly so subsequent symbols fall back to Yahoo cleanly
+                _chartBlockedUntil = Date.now() + 15000;
+            }
             console.warn(`[Dhan] Chart API error ${res.status} for ${securityId} (${intervalMinutes ? intervalMinutes + 'm' : '1d'}): ${text.slice(0, 150)}`);
             return [];
         }

@@ -2460,7 +2460,10 @@ async function trackPortfolioSymbols() {
     initDhanLiveFeed();
     prepareNewTradingDay().catch(e => console.error('[DayPrep] error:', e.message));
     // 3. Refresh authoritative daily-candle previous closes in the background
-    marketDataService.seedReferenceCloses(marketDataService.getTrackedSymbols()).catch(() => {});
+    //    after a short delay so live LTP/snapshot + WebSocket connect without 429s.
+    setTimeout(() => {
+        marketDataService.seedReferenceCloses(marketDataService.getTrackedSymbols()).catch(() => {});
+    }, 2000).unref();
 })();
 
 async function handleShutdown(signal) {
