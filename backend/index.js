@@ -2152,12 +2152,14 @@ function initDhanLiveFeed() {
         }));
         dhanFeed.subscribeTicker(indexSubscriptions);
 
-        // Subscribe all tracked stocks
+        // Subscribe all tracked stocks (deduplicated by securityId)
         const tracked = marketDataService.getTrackedSymbols();
         const stockSubscriptions = [];
+        const seenSecIds = new Set();
         for (const sym of tracked) {
             const secId = dhanDataService.getSecurityId(sym);
-            if (secId) {
+            if (secId && !seenSecIds.has(secId)) {
+                seenSecIds.add(secId);
                 stockSubscriptions.push({ segment: 'NSE_EQ', securityId: secId });
             }
         }

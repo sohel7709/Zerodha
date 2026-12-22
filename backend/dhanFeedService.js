@@ -264,20 +264,23 @@ class DhanFeedService {
             return;
         }
 
-        // Resolve symbol or index name
-        let symbol = null;
+        // Resolve symbol(s) or index name
+        let symbols = [];
         let isIndex = false;
 
         if (segmentId === 0 || exchangeSegment === 'IDX_I') {
             isIndex = true;
-            symbol = INDEX_ID_TO_NAME[String(securityId)] ||
+            const idxName = INDEX_ID_TO_NAME[String(securityId)] ||
                      Object.entries(dhanDataService.INDEX_SECURITY_IDS || {}).find(([, id]) => id === securityId)?.[0] ||
                      `INDEX_${securityId}`;
+            symbols = [idxName];
         } else {
-            symbol = dhanDataService.getSymbolFromId(securityId);
+            symbols = dhanDataService.getSymbolsFromId
+                ? dhanDataService.getSymbolsFromId(securityId)
+                : [dhanDataService.getSymbolFromId(securityId)].filter(Boolean);
         }
 
-        if (!symbol) return; // Unmapped instrument
+        if (symbols.length === 0) return; // Unmapped instrument
 
         if (responseCode === RESPONSE_CODES.TICKER) {
             // Ticker packet payload:
@@ -291,16 +294,18 @@ class DhanFeedService {
             const ltp = Math.round(rawLtp * 100) / 100;
 
             if (this.onTick) {
-                this.onTick({
-                    symbol,
-                    isIndex,
-                    securityId,
-                    exchangeSegment,
-                    ltp,
-                    ltt,
-                    packetType: 'TICKER',
-                    receivedAt: Date.now(),
-                });
+                for (const symbol of symbols) {
+                    this.onTick({
+                        symbol,
+                        isIndex,
+                        securityId,
+                        exchangeSegment,
+                        ltp,
+                        ltt,
+                        packetType: 'TICKER',
+                        receivedAt: Date.now(),
+                    });
+                }
             }
         } else if (responseCode === RESPONSE_CODES.QUOTE || responseCode === RESPONSE_CODES.FULL) {
             // Quote packet payload:
@@ -329,30 +334,32 @@ class DhanFeedService {
             if (isNaN(rawLtp) || rawLtp <= 0) return;
             const ltp = Math.round(rawLtp * 100) / 100;
 
-            const quoteData = {
-                symbol,
-                isIndex,
-                securityId,
-                exchangeSegment,
-                ltp,
-                ltq,
-                ltt,
-                atp: isNaN(atp) ? 0 : Math.round(atp * 100) / 100,
-                volume,
-                open: isNaN(open) ? 0 : Math.round(open * 100) / 100,
-                close: isNaN(close) ? 0 : Math.round(close * 100) / 100,
-                high: isNaN(high) ? 0 : Math.round(high * 100) / 100,
-                low: isNaN(low) ? 0 : Math.round(low * 100) / 100,
-                packetType: responseCode === RESPONSE_CODES.FULL ? 'FULL' : 'QUOTE',
-                receivedAt: Date.now(),
-            };
+            for (const symbol of symbols) {
+                const quoteData = {
+                    symbol,
+                    isIndex,
+                    securityId,
+                    exchangeSegment,
+                    ltp,
+                    ltq,
+                    ltt,
+                    atp: isNaN(atp) ? 0 : Math.round(atp * 100) / 100,
+                    volume,
+                    open: isNaN(open) ? 0 : Math.round(open * 100) / 100,
+                    close: isNaN(close) ? 0 : Math.round(close * 100) / 100,
+                    high: isNaN(high) ? 0 : Math.round(high * 100) / 100,
+                    low: isNaN(low) ? 0 : Math.round(low * 100) / 100,
+                    packetType: responseCode === RESPONSE_CODES.FULL ? 'FULL' : 'QUOTE',
+                    receivedAt: Date.now(),
+                };
 
-            // Feed to onTick first for instant price updates
-            if (this.onTick) {
-                this.onTick(quoteData);
-            }
-            if (this.onQuote) {
-                this.onQuote(quoteData);
+                // Feed to onTick first for instant price updates
+                if (this.onTick) {
+                    this.onTick(quoteData);
+                }
+                if (this.onQuote) {
+                    this.onQuote(quoteData);
+                }
             }
         }
     }

@@ -46,9 +46,13 @@ let bseSecurityIdMap = {};
 // don't hammer Dhan; BSE quotes are fetched on demand, not on the tick loop.
 const bseQuoteCache = {}; // symbol -> { at, data }
 const BSE_QUOTE_TTL = 3000;
-// string(securityId) → symbol (reverse lookup)
+// string(securityId) → symbol (primary reverse lookup) & Set of all aliased symbols
+// (preserves legacy names like LTIM/TATAMOTORS alongside scrip-master renames LTM/TMCV)
 let securityIdToSymbol = Object.fromEntries(
     Object.entries(FALLBACK_SECURITY_IDS).map(([s, id]) => [String(id), s])
+);
+let securityIdToSymbols = Object.fromEntries(
+    Object.entries(FALLBACK_SECURITY_IDS).map(([s, id]) => [String(id), new Set([s])])
 );
 let scripMasterLoaded = false;
 let scripMasterLoading = false;
@@ -115,8 +119,12 @@ async function _doLoadScripMaster() {
             if (!symbol || isNaN(secId) || secId <= 0) continue;
 
             if (exch === 'NSE') {
-                securityIdMap[symbol]         = secId;
+                securityIdMap[symbol]             = secId;
                 securityIdToSymbol[String(secId)] = symbol;
+                if (!securityIdToSymbols[String(secId)]) {
+                    securityIdToSymbols[String(secId)] = new Set();
+                }
+                securityIdToSymbols[String(secId)].add(symbol);
                 const name = (iName >= 0 && cols[iName]?.trim()) || (iCustom >= 0 && cols[iCustom]?.trim()) || '';
                 if (name) symbolNames[symbol] = name;
             } else {
@@ -270,10 +278,15 @@ async function fetchDhanLTP(symbols) {
     }
 
     const reqSecIds = [];
-    const idToSym = {};
+    const seenIds = new Set();
+    const idToSyms = {};
     for (const sym of symbols) {
         const id = securityIdMap[sym];
-        if (id) { reqSecIds.push(id); idToSym[String(id)] = sym; }
+        if (id) {
+            const k = String(id);
+            if (!seenIds.has(k)) { seenIds.add(k); reqSecIds.push(id); idToSyms[k] = []; }
+            idToSyms[k].push(sym);
+        }
     }
     if (reqSecIds.length === 0) return {};
 
@@ -294,13 +307,16 @@ async function fetchDhanLTP(symbols) {
             const nseEq = json?.data?.NSE_EQ || {};
 
             for (const [secIdStr, q] of Object.entries(nseEq)) {
-                const sym = idToSym[secIdStr];
-                if (!sym) continue;
-                results[sym] = {
-                    symbol: sym,
-                    ltp: Math.round((q.last_price ?? 0) * 100) / 100,
-                    source: 'DHAN_LIVE',
-                };
+                const syms = idToSyms[secIdStr];
+                if (!syms) continue;
+                const ltp = Math.round((q.last_price ?? 0) * 100) / 100;
+                for (const sym of syms) {
+                    results[sym] = {
+                        symbol: sym,
+                        ltp,
+                        source: 'DHAN_LIVE',
+                    };
+                }
             }
         } catch (e) {
             console.warn('[Dhan] LTP batch error:', e.message);
@@ -530,10 +546,15 @@ async function fetchDhanLTPAll(symbols) {
     if (!isConfigured()) return {};
 
     const reqSecIds = [];
-    const idToSym   = {};
+    const seenIds   = new Set();
+    const idToSyms  = {};
     for (const sym of symbols) {
         const id = securityIdMap[sym];
-        if (id) { reqSecIds.push(id); idToSym[String(id)] = sym; }
+        if (id) {
+            const k = String(id);
+            if (!seenIds.has(k)) { seenIds.add(k); reqSecIds.push(id); idToSyms[k] = []; }
+            idToSyms[k].push(sym);
+        }
     }
     if (reqSecIds.length === 0) return {};
 
@@ -550,8 +571,12 @@ async function fetchDhanLTPAll(symbols) {
 
         // Stock LTPs
         for (const [secIdStr, q] of Object.entries(json?.data?.NSE_EQ || {})) {
-            const sym = idToSym[secIdStr];
-            if (sym) results[sym] = { ltp: Math.round((q.last_price ?? 0) * 100) / 100, source: 'DHAN_LIVE' };
+            const syms = idToSyms[secIdStr];
+            if (!syms) continue;
+            const ltp = Math.round((q.last_price ?? 0) * 100) / 100;
+            for (const sym of syms) {
+                results[sym] = { ltp, source: 'DHAN_LIVE' };
+            }
         }
         // Index LTPs
         const idxIdToName = Object.fromEntries(
@@ -581,11 +606,16 @@ async function fetchDhanSnapshot(symbols) {
         loadScripMaster().catch(() => {});
     }
 
-    const idToSym = {};
+    const idToSyms = {};
+    const seenIds  = new Set();
     const stockIds = [];
     for (const sym of symbols) {
         const id = securityIdMap[sym];
-        if (id) { stockIds.push(id); idToSym[String(id)] = sym; }
+        if (id) {
+            const k = String(id);
+            if (!seenIds.has(k)) { seenIds.add(k); stockIds.push(id); idToSyms[k] = []; }
+            idToSyms[k].push(sym);
+        }
     }
     const idxIdToName = Object.fromEntries(
         Object.entries(INDEX_SECURITY_IDS).map(([n, id]) => [String(id), n])
@@ -613,26 +643,28 @@ async function fetchDhanSnapshot(symbols) {
             const json = await res.json();
 
             for (const [secIdStr, q] of Object.entries(json?.data?.NSE_EQ || {})) {
-                const sym = idToSym[secIdStr];
-                if (!sym) continue;
+                const syms = idToSyms[secIdStr];
+                if (!syms) continue;
                 const ltp       = q.last_price ?? 0;
                 const prevClose = q.ohlc?.close ?? 0;
                 const change    = q.net_change ?? (ltp - prevClose);
-                stocks[sym] = {
-                    symbol:        sym,
-                    ltp:           Math.round(ltp * 100) / 100,
-                    open:          q.ohlc?.open ?? 0,
-                    high:          q.ohlc?.high ?? 0,
-                    low:           q.ohlc?.low  ?? 0,
-                    previousClose: prevClose,
-                    volume:        q.volume ?? 0,
-                    change:        Math.round(change * 100) / 100,
-                    changePercent: prevClose > 0 ? Math.round((change / prevClose) * 10000) / 100 : 0,
-                    high52w:       q['52_week_high'] ?? 0,
-                    low52w:        q['52_week_low']  ?? 0,
-                    currency:      'INR',
-                    source:        'DHAN_LIVE',
-                };
+                for (const sym of syms) {
+                    stocks[sym] = {
+                        symbol:        sym,
+                        ltp:           Math.round(ltp * 100) / 100,
+                        open:          q.ohlc?.open ?? 0,
+                        high:          q.ohlc?.high ?? 0,
+                        low:           q.ohlc?.low  ?? 0,
+                        previousClose: prevClose,
+                        volume:        q.volume ?? 0,
+                        change:        Math.round(change * 100) / 100,
+                        changePercent: prevClose > 0 ? Math.round((change / prevClose) * 10000) / 100 : 0,
+                        high52w:       q['52_week_high'] ?? 0,
+                        low52w:        q['52_week_low']  ?? 0,
+                        currency:      'INR',
+                        source:        'DHAN_LIVE',
+                    };
+                }
             }
 
             for (const [secIdStr, q] of Object.entries(json?.data?.IDX_I || {})) {
@@ -782,6 +814,12 @@ module.exports = {
     loadScripMaster,
     getSecurityId: (sym) => securityIdMap[sym] ?? null,
     getSymbolFromId: (id) => securityIdToSymbol[String(id)] ?? null,
+    getSymbolsFromId: (id) => {
+        const set = securityIdToSymbols[String(id)];
+        if (set && set.size > 0) return [...set];
+        const single = securityIdToSymbol[String(id)];
+        return single ? [single] : [];
+    },
     getSymbolName: (sym) => symbolNames[sym] ?? null,
     searchScrips,
     getAllEquitySymbols,

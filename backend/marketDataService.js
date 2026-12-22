@@ -102,6 +102,10 @@ setInterval(() => {
 // that's reliably correct for them, so we anchor change/Day-P&L to it.
 // { [SYMBOL]: prevClose }
 const referenceClose = {};
+// Symbols whose price has been anchored by a real live Dhan tick/quote in
+// this running process (as opposed to a stale persisted MongoDB closing snapshot).
+const liveAnchored = new Set();
+const liveIndexAnchored = new Set();
 
 // The previous *completed* session's close from a daily-candle array. If the
 // last candle is today's (still forming / just closed), the reference is the
@@ -128,7 +132,17 @@ async function seedReferenceCloses(symbols) {
             try {
                 const candles = await candleDataService.generateCandles(sym, '1d');
                 const pc = prevCloseFromDaily(candles);
-                if (pc > 0) { referenceClose[sym.toUpperCase()] = pc; n++; }
+                if (pc > 0) {
+                    const key = sym.toUpperCase();
+                    referenceClose[key] = pc;
+                    if (stockPrices[key] && stockPrices[key].ltp > 0) {
+                        const chg = stockPrices[key].ltp - pc;
+                        stockPrices[key].previousClose = pc;
+                        stockPrices[key].change        = Math.round(chg * 100) / 100;
+                        stockPrices[key].changePercent = Math.round((chg / pc) * 10000) / 100;
+                    }
+                    n++;
+                }
             } catch { /* keep going */ }
         }));
         if (i + BATCH_SIZE < symbols.length) {
@@ -277,26 +291,21 @@ async function fetchQuote(symbol) {
     }
 }
 
-// Is a newly-fetched LTP believable? Guards against the bad-mapping ticks
-// where a Dhan endpoint returns a wrong-instrument price for a symbol (seen
-// on LTIM: real ~4190, but one feed returned ~4504 and it flip-flopped,
-// swinging Day's P&L by lakhs). A genuine trade moves incrementally, so:
-//  - against the last good price: reject a single jump beyond ±6% (an
-//    outlier that reverts is bad data; a real sustained move arrives as many
-//    small ticks the anchor follows through),
-//  - with no prior price yet (cold start): fall back to a ±10% circuit-style
-//    band around the day's previous close, which is reliable even when the
-//    live OHLC/LTP isn't.
-function isSaneTick(oldLtp, newLtp, prevClose) {
+// Is a newly-fetched LTP believable?
+// - If the symbol has NOT yet received a live price in this process
+//   (!isLiveAnchored), the existing `oldLtp` came from a persisted snapshot
+//   that may be days/weeks old or pre-split — NEVER reject a live price
+//   just because the market moved >6% since that old snapshot.
+// - Once live-anchored, reject single-tick >10% spikes against `oldLtp`
+//   unless the new price is consistent with `prevClose` (±20%).
+function isSaneTick(oldLtp, newLtp, prevClose, isLiveAnchored = true) {
     if (!(newLtp > 0)) return false;
-    // Rolling: reject a single tick that jumps >6% off the last good price.
-    if (oldLtp > 0)    return Math.abs(newLtp - oldLtp) / oldLtp <= 0.06;
-    // Cold start: the anchor passed in is now the reliable daily-candle prev
-    // close, so a tighter 7% band is safe and rejects wrong-instrument first
-    // ticks (LTIM's ~4504 is +7.5% off its real ~4190 close) before they can
-    // become a stuck anchor. Genuine >7% single-day gaps are rare for the
-    // tracked large-caps and self-heal once the rolling guard takes over.
-    if (prevClose > 0) return Math.abs(newLtp - prevClose) / prevClose <= 0.07;
+    if (!isLiveAnchored) return true;
+    if (oldLtp > 0) {
+        if (Math.abs(newLtp - oldLtp) / oldLtp <= 0.10) return true;
+        if (prevClose > 0 && Math.abs(newLtp - prevClose) / prevClose <= 0.20) return true;
+        return false;
+    }
     return true;
 }
 
@@ -323,7 +332,7 @@ async function applyDhanSnapshot() {
         // real ~4190) that jumps >6% off the last good price (or off the
         // reliable candle-derived prev close at cold start) is bad data; keep
         // the last good value. Genuine moves arrive as small incremental ticks.
-        if (isSaneTick(prev?.ltp, d.ltp, pc || prev?.previousClose)) {
+        if (isSaneTick(prev?.ltp, d.ltp, pc || prev?.previousClose, liveAnchored.has(sym))) {
             // Recompute change/prevClose against the authoritative candle-derived
             // close so Day's P&L can't be thrown off by a stale/wrong feed close.
             if (pc > 0) {
@@ -332,6 +341,7 @@ async function applyDhanSnapshot() {
                 d.changePercent = Math.round(((d.ltp - pc) / pc) * 10000) / 100;
             }
             stockPrices[sym] = d;
+            liveAnchored.add(sym);
         }
         gotStocks = true;
     }
@@ -339,8 +349,9 @@ async function applyDhanSnapshot() {
     for (const [name, d] of Object.entries(indexes)) {
         if (!(d.ltp > 0)) continue;
         const prev = indexData[name];
-        if (isSaneTick(prev?.ltp, d.ltp, d.previousClose ?? prev?.previousClose)) {
+        if (isSaneTick(prev?.ltp, d.ltp, d.previousClose ?? prev?.previousClose, liveIndexAnchored.has(name))) {
             indexData[name] = d;
+            liveIndexAnchored.add(name);
         }
     }
 
@@ -400,7 +411,7 @@ async function fastRefresh() {
                 // jumps >6% off the last good price (or off the reliable candle
                 // prev close at cold start) is bad data — keep the last good
                 // value. Genuine moves arrive as small incremental ticks.
-                if (val.ltp > 0 && isSaneTick(old.ltp, val.ltp, pc || old.previousClose)) {
+                if (val.ltp > 0 && isSaneTick(old.ltp, val.ltp, pc || old.previousClose, liveAnchored.has(key))) {
                     const base   = pc || old.previousClose || old.ltp;
                     const change = val.ltp - base;
                     const chgPct = base > 0 ? (change / base) * 100 : 0;
@@ -412,22 +423,19 @@ async function fastRefresh() {
                         changePercent: Math.round(chgPct  * 100) / 100,
                         source:        'DHAN_LIVE',  // data is Dhan now — don't inherit a stale source label
                     };
+                    liveAnchored.add(key);
                 }
             } else if (val.ltp > 0) {
-                // First value for this symbol — accept only if it's near the
-                // reliable candle prev close (guards against a wrong first tick
-                // becoming a stuck anchor); recompute change against it.
                 const pc = refPrevClose(key, 0);
-                if (!pc || isSaneTick(0, val.ltp, pc)) {
-                    const change = pc > 0 ? val.ltp - pc : 0;
-                    stockPrices[key] = {
-                        symbol: key, ltp: val.ltp,
-                        previousClose: pc > 0 ? pc : undefined,
-                        change: Math.round(change * 100) / 100,
-                        changePercent: pc > 0 ? Math.round((change / pc) * 10000) / 100 : 0,
-                        source: 'DHAN_LIVE',
-                    };
-                }
+                const change = pc > 0 ? val.ltp - pc : 0;
+                stockPrices[key] = {
+                    symbol: key, ltp: val.ltp,
+                    previousClose: pc > 0 ? pc : undefined,
+                    change: Math.round(change * 100) / 100,
+                    changePercent: pc > 0 ? Math.round((change / pc) * 10000) / 100 : 0,
+                    source: 'DHAN_LIVE',
+                };
+                liveAnchored.add(key);
             }
         }
         lastUpdated = new Date().toISOString();
@@ -467,7 +475,7 @@ function updatePriceTick(tick) {
         }
         const entry = indexData[symbol];
         const pc = entry.previousClose || ltp;
-        if (isSaneTick(entry.ltp, ltp, pc)) {
+        if (isSaneTick(entry.ltp, ltp, pc, liveIndexAnchored.has(symbol))) {
             entry.ltp = ltp;
             if (pc > 0) {
                 const chg = ltp - pc;
@@ -475,6 +483,7 @@ function updatePriceTick(tick) {
                 entry.changePercent = Math.round((chg / pc) * 10000) / 100;
             }
             entry.source = 'DHAN_LIVE_WS';
+            liveIndexAnchored.add(symbol);
             candleDataService.recordTick(symbol, ltp);
             return { symbol, isIndex: true, ltp, change: entry.change, changePercent: entry.changePercent };
         }
@@ -486,7 +495,7 @@ function updatePriceTick(tick) {
     if (stockPrices[key]) {
         const old = stockPrices[key];
         const pc = refPrevClose(key, old.previousClose);
-        if (isSaneTick(old.ltp, ltp, pc || old.previousClose)) {
+        if (isSaneTick(old.ltp, ltp, pc || old.previousClose, liveAnchored.has(key))) {
             const base = pc || old.previousClose || old.ltp;
             const change = ltp - base;
             const chgPct = base > 0 ? (change / base) * 100 : 0;
@@ -498,6 +507,7 @@ function updatePriceTick(tick) {
                 changePercent: Math.round(chgPct * 100) / 100,
                 source: 'DHAN_LIVE_WS',
             };
+            liveAnchored.add(key);
             if (tick.high && tick.high > (stockPrices[key].high || 0)) stockPrices[key].high = tick.high;
             if (tick.low && (stockPrices[key].low === 0 || tick.low < stockPrices[key].low)) stockPrices[key].low = tick.low;
             if (tick.volume && tick.volume > (stockPrices[key].volume || 0)) stockPrices[key].volume = tick.volume;
@@ -513,29 +523,28 @@ function updatePriceTick(tick) {
         }
     } else {
         const pc = refPrevClose(key, 0);
-        if (!pc || isSaneTick(0, ltp, pc)) {
-            const change = pc > 0 ? ltp - pc : 0;
-            stockPrices[key] = {
-                symbol: key,
-                name: dhanDataService.getSymbolName(key) || key,
-                ltp,
-                open: tick.open || ltp,
-                high: tick.high || ltp,
-                low: tick.low || ltp,
-                previousClose: pc > 0 ? pc : undefined,
-                change: Math.round(change * 100) / 100,
-                changePercent: pc > 0 ? Math.round((change / pc) * 10000) / 100 : 0,
-                source: 'DHAN_LIVE_WS',
-            };
-            candleDataService.recordTick(key, ltp);
-            return {
-                symbol: key,
-                isIndex: false,
-                ltp,
-                change: stockPrices[key].change,
-                changePercent: stockPrices[key].changePercent,
-            };
-        }
+        const change = pc > 0 ? ltp - pc : 0;
+        stockPrices[key] = {
+            symbol: key,
+            name: dhanDataService.getSymbolName(key) || key,
+            ltp,
+            open: tick.open || ltp,
+            high: tick.high || ltp,
+            low: tick.low || ltp,
+            previousClose: pc > 0 ? pc : undefined,
+            change: Math.round(change * 100) / 100,
+            changePercent: pc > 0 ? Math.round((change / pc) * 10000) / 100 : 0,
+            source: 'DHAN_LIVE_WS',
+        };
+        liveAnchored.add(key);
+        candleDataService.recordTick(key, ltp);
+        return {
+            symbol: key,
+            isIndex: false,
+            ltp,
+            change: stockPrices[key].change,
+            changePercent: stockPrices[key].changePercent,
+        };
     }
 
     return null;
