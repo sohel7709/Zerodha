@@ -3460,7 +3460,7 @@ app.get('/admin/token', (req, res) => {
 
 // ============ DHAN POSTBACK (auto-receives new token from portal) ============
 // Set this URL in dhanhq.co/developers → your app → Postback URL:
-//   https://zerodha-api-2c8b.onrender.com/dhan/token-postback
+//   https://zerodha-backend-production-9f84.up.railway.app/dhan/token-postback
 app.post('/dhan/token-postback', async (req, res) => {
     // Dhan posts various field names — handle all known variants
     const accessToken =

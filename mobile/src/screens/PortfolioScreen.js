@@ -699,7 +699,7 @@ export default function PortfolioScreen({ navigation }) {
                 {isHoldings ? 'Loading holdings…' : 'Loading positions…'}
               </Text>
               <Text style={styles.emptySubtitle}>
-                Connecting to server (cold starts can take ~15s)
+                Connecting to server…
               </Text>
             </View>
           ) : loadError ? (

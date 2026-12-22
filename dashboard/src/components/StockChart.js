@@ -4,7 +4,7 @@ import { createChart, CandlestickSeries, LineSeries, AreaSeries, HistogramSeries
 import axios from "axios";
 import { socket } from "../socket";
 
-const API_URL = "https://zerodha-api-2c8b.onrender.com";
+const API_URL = "https://zerodha-backend-production-9f84.up.railway.app";
 const INTRADAY_INTERVALS = ["1m", "5m", "15m"];
 
 const StockChart = () => {

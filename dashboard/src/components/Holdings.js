@@ -10,7 +10,7 @@ const Holdings = () => {
 
   useEffect(() => {
     const fetchHoldings = () => {
-      axios.get('https://zerodha-api-2c8b.onrender.com/allHoldings')
+      axios.get('https://zerodha-backend-production-9f84.up.railway.app/allHoldings')
         .then(res => {
           holdingsRef.current = res.data;
           setAllHoldings(res.data);

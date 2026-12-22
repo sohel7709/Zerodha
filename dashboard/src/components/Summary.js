@@ -8,8 +8,8 @@ const Summary = () => {
 
   useEffect(() => {
     Promise.all([
-      axios.get('https://zerodha-api-2c8b.onrender.com/wallet'),
-      axios.get('https://zerodha-api-2c8b.onrender.com/allHoldings'),
+      axios.get('https://zerodha-backend-production-9f84.up.railway.app/wallet'),
+      axios.get('https://zerodha-backend-production-9f84.up.railway.app/allHoldings'),
     ])
       .then(([walletRes, holdingsRes]) => {
         setWallet(walletRes.data);

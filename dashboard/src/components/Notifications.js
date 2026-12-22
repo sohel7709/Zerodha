@@ -3,7 +3,7 @@ import axios from "axios";
 import NotificationsIcon from '@mui/icons-material/Notifications';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 
-const API_URL = "https://zerodha-api-2c8b.onrender.com";
+const API_URL = "https://zerodha-backend-production-9f84.up.railway.app";
 
 const Notifications = () => {
   const [alerts, setAlerts] = useState([]);

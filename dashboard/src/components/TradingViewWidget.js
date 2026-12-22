@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import axios from "axios";
 
-const API_URL = "https://zerodha-api-2c8b.onrender.com";
+const API_URL = "https://zerodha-backend-production-9f84.up.railway.app";
 
 const TradingViewWidget = () => {
   const [searchParams] = useSearchParams();

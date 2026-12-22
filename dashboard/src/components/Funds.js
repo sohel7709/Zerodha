@@ -12,8 +12,8 @@ const Funds = () => {
 
   const fetchData = () => {
     Promise.all([
-      axios.get('https://zerodha-api-2c8b.onrender.com/wallet'),
-      axios.get('https://zerodha-api-2c8b.onrender.com/funds'),
+      axios.get('https://zerodha-backend-production-9f84.up.railway.app/wallet'),
+      axios.get('https://zerodha-backend-production-9f84.up.railway.app/funds'),
     ])
       .then(([walletRes, txsRes]) => {
         setWallet(walletRes.data);
@@ -38,7 +38,7 @@ const Funds = () => {
     }
 
     const endpoint = txnType === "DEPOSIT" ? "/funds/deposit" : "/funds/withdraw";
-    axios.post(`https://zerodha-api-2c8b.onrender.com${endpoint}`, { amount: amt })
+    axios.post(`https://zerodha-backend-production-9f84.up.railway.app${endpoint}`, { amount: amt })
       .then(res => {
         setMessage(res.data.message);
         setAmount("");

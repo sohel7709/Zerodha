@@ -7,7 +7,7 @@ const Positions = () => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    axios.get('https://zerodha-api-2c8b.onrender.com/positions/day')
+    axios.get('https://zerodha-backend-production-9f84.up.railway.app/positions/day')
       .then(res => {
         setPositions(res.data.positions || []);
         setTotalPnl(res.data.totalPnl || 0);

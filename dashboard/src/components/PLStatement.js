@@ -7,7 +7,7 @@ import { Bar } from "react-chartjs-2";
 
 ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip, Legend);
 
-const API_URL = "https://zerodha-api-2c8b.onrender.com";
+const API_URL = "https://zerodha-backend-production-9f84.up.railway.app";
 const KITE_BLUE = "#387ed1";
 
 /* ─── formatters ──────────────────────────────────────────────── */

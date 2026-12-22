@@ -243,7 +243,7 @@ export default function DashboardScreen({ navigation }) {
         <View style={styles.emptyWrap}>
           <ActivityIndicator size="large" color={colors.primary} style={{ marginBottom: 16 }} />
           <Text style={styles.emptyTitle}>Loading watchlist…</Text>
-          <Text style={styles.emptySubtitle}>Connecting to server (cold starts can take ~15s)</Text>
+          <Text style={styles.emptySubtitle}>Connecting to server…</Text>
         </View>
       );
     }

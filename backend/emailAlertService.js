@@ -7,7 +7,7 @@ const DEFAULT_RECIPIENTS = [
     'Ashokwaghmode9@gmail.com',
 ];
 
-const ADMIN_URL = process.env.ADMIN_TOKEN_URL || 'https://zerodha-api-2c8b.onrender.com/admin/token';
+const ADMIN_URL = process.env.ADMIN_TOKEN_URL || 'https://zerodha-backend-production-9f84.up.railway.app/admin/token';
 
 function getTransporter() {
     const user = process.env.SMTP_USER || process.env.EMAIL_USER;

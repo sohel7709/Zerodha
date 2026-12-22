@@ -6,7 +6,7 @@ import Constants from 'expo-constants';
 export const BASE_URL =
   process.env.EXPO_PUBLIC_API_URL ||
   Constants.expoConfig?.extra?.apiUrl ||
-  'https://zerodha-api-2c8b.onrender.com';
+  'https://zerodha-backend-production-9f84.up.railway.app';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
